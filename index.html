@@ -593,11 +593,22 @@ let gScale=1;
 cv.addEventListener('gesturestart',e=>{e.preventDefault();gScale=1;gActive=true});
 cv.addEventListener('gesturechange',e=>{e.preventDefault();const f=e.scale/gScale;gScale=e.scale;zoomAt(f,e.clientX||VX,e.clientY||VY)});
 cv.addEventListener('gestureend',e=>{e.preventDefault();gActive=false});
-cv.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};down={x:e.clientX,y:e.clientY};cv.setPointerCapture(e.pointerId)});
+// pointeurs actifs suivis un par un : 1 doigt = déplacer, 2 doigts = pincer (zoom + déplacement du point médian)
+const ptrs=new Map();
+function pinchState(){const [a,b]=[...ptrs.values()];return {d:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)),x:(a.x+b.x)/2,y:(a.y+b.y)/2}}
+function resetGesture(){if(ptrs.size>=2){pinch=pinchState();drag=null;down=null}else if(ptrs.size===1){const p=[...ptrs.values()][0];pinch=null;drag={x:p.x,y:p.y}}else{pinch=null;drag=null}}
+cv.addEventListener('pointerdown',e=>{ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});try{cv.setPointerCapture(e.pointerId)}catch(_){}
+ if(ptrs.size===1)down={x:e.clientX,y:e.clientY};resetGesture()});
+function ptrEnd(e){if(!ptrs.has(e.pointerId))return false;ptrs.delete(e.pointerId);resetGesture();return true}
+cv.addEventListener('pointercancel',ptrEnd);
 cv.addEventListener('pointermove',e=>{if(!drag&&e.pointerType==='mouse'){let hit=null;for(const dm of drawnMarks)if(Math.hypot(dm[1][0]-e.clientX,dm[1][1]-e.clientY)<16){hit=dm;break}
   const tp=document.getElementById('tip');if(hit){tp.innerHTML=hit[2].map(m=>`<div><i style="background:${m.col}"></i>${m.name}<small>${m.dest}</small></div>`).join('')+(hit[0]==='cluster'?'<em>clic : zoomer</em>':'<em>clic : suivre</em>');
    tp.style.left=e.clientX+14+'px';tp.style.top=e.clientY+14+'px';tp.hidden=false;cv.style.cursor='pointer'}else{tp.hidden=true;if(!atMax())cv.style.cursor=''}}
- if(!drag||pinch)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+ if(ptrs.has(e.pointerId))ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+ if(pinch&&ptrs.size>=2){const p=pinchState();freeView();
+  if(!atMax()){cam.x-=(p.x-pinch.x)/cam.s;cam.y+=(p.y-pinch.y)/cam.s}
+  zoomAt(p.d/pinch.d,p.x,p.y);pinch=p;return}
+ if(!drag||!ptrs.has(e.pointerId)&&e.pointerType!=='mouse')return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
  if(Math.abs(dx)+Math.abs(dy)>2)freeView();
  if(!atMax()){cam.x-=dx/cam.s;cam.y+=dy/cam.s}drag={x:e.clientX,y:e.clientY}});
 let down=null;
@@ -617,16 +628,14 @@ function sultanaEgg(){sultanaOn=!sultanaOn;const el=document.getElementById('egg
  if(sultanaOn){setView('b:sultana');el.innerHTML="✦ (20736) SULTANA ✦<small>Astéroïde de la ceinture principale · 14,8 km · nommé d'après Robin Sultana (LIRA)</small>"}
  else{if(target.view==='b:sultana')setView('sys');el.innerHTML="✦ SULTANA REPART SE CACHER ✦<small>5 nouvelles tapes pour le retrouver</small>"}
  el.classList.add('show');clearTimeout(el._t);el._t=setTimeout(()=>el.classList.remove('show'),3500)}
-cv.addEventListener('pointerup',e=>{drag=null;if(!down||Math.hypot(e.clientX-down.x,e.clientY-down.y)>4)return;down=null;
+cv.addEventListener('pointerup',e=>{const wasMulti=ptrs.size>1;ptrEnd(e);if(wasMulti||ptrs.size)return;if(!down||Math.hypot(e.clientX-down.x,e.clientY-down.y)>4)return;down=null;
  const tnow=performance.now();taps=taps.filter(t=>tnow-t<1600);taps.push(tnow);if(taps.length>=5){taps=[];sultanaEgg();return}
  let bm=null,bmd=18;for(const dm of drawnMarks){const d=Math.hypot(dm[1][0]-e.clientX,dm[1][1]-e.clientY);if(d<bmd){bmd=d;bm=dm}}
  if(bm){if(bm[0]==='cluster'){if(bm[2].every(m=>m.pos.lag))setView('earth');else zoomAt(5,bm[1][0],bm[1][1])}else select(bm[0],true);return}
  const cands=[['earth','earth'],['mars','mars'],...DECOR.filter(d=>d[0]!=='sultana'||sultanaOn).map(d=>['b:'+d[0],d[0]])];let best=null,bd=16;
  for(const [v,n] of cands){const p=bodyPos(n,sim),q=S(p),d=Math.hypot(q[0]-e.clientX,q[1]-e.clientY);if(d<bd){bd=d;best=v}}
  if(best)setView(best)});
-cv.addEventListener('touchmove',e=>{if(e.touches.length===2){e.preventDefault();const d=Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);
- const mx=(e.touches[0].clientX+e.touches[1].clientX)/2,my=(e.touches[0].clientY+e.touches[1].clientY)/2;if(pinch)zoomAt(d/pinch,mx,my);pinch=d}},{passive:false});
-cv.addEventListener('touchend',()=>pinch=null);
+cv.addEventListener('touchmove',e=>{if(e.touches.length>1)e.preventDefault()},{passive:false}); // pas de zoom natif du navigateur
 // ---------- drawing ----------
 const S=(p)=>[VX+(p[0]-cam.x)*cam.s,VY-(p[1]-cam.y)*cam.s];
 // tracé découpé à l'écran : au fort zoom, une orbite fait des milliards de pixels ; la dessiner entière (surtout en pointillés) ralentit ou plante le navigateur
